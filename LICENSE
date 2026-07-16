@@ -1,0 +1,50 @@
+GNU GENERAL PUBLIC LICENSE
+Version 3, 29 June 2007
+
+Copyright (c) 2025
+
+Everyone is permitted to copy and distribute verbatim copies of this license
+document, but changing it is not allowed.
+
+PREAMBLE
+
+The GNU General Public License is a free, copyleft license for software and
+other kinds of works. When we speak of free software, we are referring to
+freedom, not price.
+
+The licenses for most software and other practical works are designed to take
+away your freedom to share and change the works. By contrast, the GNU General
+Public License is intended to guarantee your freedom to share and change all
+versions of a program — to make sure it remains free software for all its users.
+
+TERMS AND CONDITIONS
+
+0. You may copy and distribute verbatim copies of this Program's source code
+   as you receive it.
+
+1. You may modify your copy or copies of the Program and distribute such
+   modifications, provided that you:
+   a) Cause the modified files to carry prominent notices stating that you
+      changed the files and the date of any change.
+   b) License the entire work under this License to all third parties.
+   c) Display appropriate copyright notices and a copy of this License.
+
+2. You may not copy, modify, sublicense, or distribute the Program except as
+   expressly provided under this License. Any attempt otherwise to copy,
+   modify, sublicense or distribute the Program is void.
+
+3. You are not required to accept this License, since you have not signed it.
+   However, nothing else grants you permission to modify or distribute the
+   Program. These actions are prohibited by law if you do not accept this
+   License.
+
+DISCLAIMER
+
+THIS SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE USE OF THIS SOFTWARE.
+
+---
+
+For the full license text, see:
+https://www.gnu.org/licenses/gpl-3.0.txt
