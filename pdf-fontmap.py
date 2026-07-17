@@ -17,6 +17,17 @@ Fusao dos modulos 1 e 2 com dois niveis de analise:
   -L 0  (padrao): agrupa por nome de fonte (font_name)
   -L 1           : agrupa por estilo completo (style_id)
 
+v2.0.1 (2026-07) — correcao de atribuicao com DescendantFont compartilhado:
+  - O pdfminer reportava o /BaseFont do DescendantFont; dicionarios Type0
+    distintos compartilhando o mesmo descendant (padrao iText) recebiam
+    todos o nome de um unico subset (ex.: '10' de GCVRER exibido como
+    ENMIMA). Corrigido com _PmResourceManager: o nome por caractere passa
+    a ser o /BaseFont do proprio dicionario Type0 do content stream.
+  - Nova coluna descendant_xref em inventario_fontes.csv e aviso de
+    dicionarios Type0 compartilhando DescendantFont.
+  - Numeracao de paginas do pdfminer por indice real (enumerate), nao
+    por posicao na lista solicitada.
+
 v2.0.0 (2026-07) — correcoes forenses:
   - Atribuicao de subset por span via pdfminer.six (o PyMuPDF remove o
     prefixo de subset em get_text(), colapsando subsets da mesma familia
@@ -77,7 +88,7 @@ from typing import Optional
 from datetime import datetime
 from collections import defaultdict, Counter
 
-__version__ = "2.0.0"
+__version__ = "2.0.1"
 
 # pdfminer.six e OPCIONAL, porem necessario para atribuicao de subset
 # por span. O MuPDF (PyMuPDF) normaliza o nome da fonte nos spans,
@@ -85,9 +96,39 @@ __version__ = "2.0.0"
 # o que torna subsets da mesma familia indistinguiveis no get_text().
 # O pdfminer preserva o nome completo por caractere (LTChar.fontname).
 try:
-    from pdfminer.high_level import extract_pages as _pm_extract_pages
     from pdfminer.layout import LTChar as _pm_LTChar
+    from pdfminer.converter import PDFPageAggregator as _pm_Aggregator
+    from pdfminer.pdfinterp import (PDFResourceManager as _pm_ResourceManager,
+                                    PDFPageInterpreter as _pm_Interpreter)
+    from pdfminer.pdfpage import PDFPage as _pm_Page
+    from pdfminer.pdfparser import PDFParser as _pm_Parser
+    from pdfminer.pdfdocument import PDFDocument as _pm_Document
+    from pdfminer.pdftypes import resolve1 as _pm_resolve1
     _PDFMINER_OK = True
+
+    class _PmResourceManager(_pm_ResourceManager):
+        """CORRECAO v2.0.1: em fontes Type0, o pdfminer substitui o spec
+        pelo do DescendantFont, e LTChar.fontname passa a reportar o
+        /BaseFont do descendant. Quando dois dicionarios Type0 compartilham
+        o mesmo DescendantFont (padrao do iText em edicoes: novo dicionario
+        Type0 + ToUnicode sobre o mesmo programa de fonte embutido), todos
+        os caracteres recebem o nome de UM unico subset — mascarando a
+        divergencia. Aqui o fontname e sobrescrito com o /BaseFont do
+        proprio dicionario Type0 referenciado pelo content stream
+        (autoritativo por recurso). Como o cache do pdfminer e por objid
+        do dicionario Type0, cada recurso mantem seu nome correto."""
+        def get_font(self, objid, spec):
+            fonte = super().get_font(objid, spec)
+            try:
+                bf = _pm_resolve1(spec.get("BaseFont")) if spec else None
+                nome = getattr(bf, "name", bf)
+                if isinstance(nome, bytes):
+                    nome = nome.decode("latin-1", "replace")
+                if nome:
+                    fonte.fontname = str(nome)
+            except Exception:
+                pass
+            return fonte
 except ImportError:
     _PDFMINER_OK = False
 
@@ -213,37 +254,44 @@ def _extrair_chars_pdfminer(caminho_pdf, paginas_base0=None):
     Coordenadas convertidas para origem no canto superior esquerdo
     (convencao do PyMuPDF): cy_topo = y1_da_pagina - cy_pdfminer.
 
-    Limitacoes conhecidas: paginas rotacionadas ou com CropBox
-    deslocado do MediaBox podem exigir ajuste de coordenadas;
-    o nome reportado pelo pdfminer em fontes Type0 provem do
-    DescendantFont — dois dicionarios Type0 que compartilham o mesmo
-    programa de fonte embutido serao reportados com o mesmo subset.
+    O nome de fonte por caractere e o /BaseFont do dicionario Type0
+    referenciado pelo content stream (via _PmResourceManager), e nao o
+    do DescendantFont — corrige o caso de dicionarios Type0 distintos
+    compartilhando o mesmo DescendantFont (v2.0.1).
+
+    Limitacao conhecida: paginas rotacionadas ou com CropBox deslocado
+    do MediaBox podem exigir ajuste de coordenadas.
     """
     if not _PDFMINER_OK:
         return None
-    kwargs = {}
-    if paginas_base0 is not None:
-        kwargs["page_numbers"] = sorted(int(p) for p in paginas_base0)
+    wanted = None if paginas_base0 is None else {int(p) for p in paginas_base0}
     chars_por_pag = {}
-    ordem = kwargs.get("page_numbers")
     try:
-        for i, layout in enumerate(_pm_extract_pages(str(caminho_pdf), **kwargs)):
-            num  = ordem[i] if ordem is not None else i
-            ytop = layout.bbox[3]
-            lst  = []
+        rsrcmgr = _PmResourceManager()
+        device  = _pm_Aggregator(rsrcmgr)   # sem laparams: sem analise de layout
+        interp  = _pm_Interpreter(rsrcmgr, device)
+        with open(caminho_pdf, "rb") as fp:
+            pdoc = _pm_Document(_pm_Parser(fp))
+            for num, page in enumerate(_pm_Page.create_pages(pdoc)):
+                if wanted is not None and num not in wanted:
+                    continue
+                interp.process_page(page)
+                layout = device.get_result()
+                ytop = layout.bbox[3]
+                lst  = []
 
-            def _walk(obj):
-                if isinstance(obj, _pm_LTChar):
-                    x0, y0, x1, y1 = obj.bbox
-                    lst.append(((x0 + x1) / 2.0,
-                                ytop - (y0 + y1) / 2.0,
-                                obj.fontname or ""))
-                elif hasattr(obj, "__iter__"):
-                    for filho in obj:
-                        _walk(filho)
+                def _walk(obj):
+                    if isinstance(obj, _pm_LTChar):
+                        x0, y0, x1, y1 = obj.bbox
+                        lst.append(((x0 + x1) / 2.0,
+                                    ytop - (y0 + y1) / 2.0,
+                                    obj.fontname or ""))
+                    elif hasattr(obj, "__iter__"):
+                        for filho in obj:
+                            _walk(filho)
 
-            _walk(layout)
-            chars_por_pag[num] = lst
+                _walk(layout)
+                chars_por_pag[num] = lst
     except Exception as e:
         print(f"  [AVISO] pdfminer falhou ({e}); atribuicao de subset degradada.")
         return None
@@ -293,6 +341,7 @@ def _inventario_tounicode(doc) -> list:
                 continue
             vistos.add(xref)
             alfabeto = None
+            desc_xref = -1
             try:
                 obj = doc.xref_object(xref)
                 m = re.search(r"/ToUnicode\s+(\d+)\s+0\s+R", obj)
@@ -301,6 +350,15 @@ def _inventario_tounicode(doc) -> list:
                     if stream:
                         alfabeto = _parse_tounicode_stream(
                             stream.decode("latin-1", errors="replace"))
+                # DescendantFont: array inline ou referencia indireta
+                md = re.search(r"/DescendantFonts\s*\[\s*(\d+)\s+0\s+R", obj)
+                if not md:
+                    mi = re.search(r"/DescendantFonts\s+(\d+)\s+0\s+R", obj)
+                    if mi:
+                        arr = doc.xref_object(int(mi.group(1)))
+                        md = re.search(r"(\d+)\s+0\s+R", arr)
+                if md:
+                    desc_xref = int(md.group(1))
             except Exception:
                 pass
             inv.append({
@@ -311,6 +369,7 @@ def _inventario_tounicode(doc) -> list:
                 "recurso":       recurso,
                 "tipo":          tipo,
                 "embutida":      bool(ext and ext.strip().lower() != "n/a"),
+                "descendant_xref": desc_xref,
                 "glifos_mapeados": len(alfabeto) if alfabeto is not None else -1,
                 "alfabeto":      "".join(sorted(alfabeto)) if alfabeto else "",
             })
@@ -739,6 +798,20 @@ class ExtratorFontesPDF:
             print("  Multiplos subsets da mesma familia sao compativeis com "
                   "edicao textual posterior\n  (a ferramenta de edicao embute "
                   "novo subset apenas com os glifos re-digitados).")
+        # aviso quando dicionarios Type0 compartilham o mesmo DescendantFont
+        descs = Counter(f["descendant_xref"] for f in self._inventario_fontes
+                        if f.get("descendant_xref", -1) > 0)
+        for dx, c in sorted(descs.items()):
+            if c < 2:
+                continue
+            bases = [f["basefont"] for f in self._inventario_fontes
+                     if f.get("descendant_xref") == dx]
+            print(f"\n  [ATENCAO] Dicionarios Type0 compartilhando o mesmo "
+                  f"DescendantFont (xref {dx}):\n  {', '.join(bases)}")
+            print("  Padrao tipico de edicao (ex.: iText): novo dicionario "
+                  "Type0 + ToUnicode\n  reaproveitando o programa de fonte ja "
+                  "embutido. O alfabeto ToUnicode de cada\n  dicionario "
+                  "delimita os caracteres cobertos por aquele 'subset' logico.")
         print()
 
     def _imprimir_alerta_divergencia(self):
